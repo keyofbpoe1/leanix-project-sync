@@ -31,11 +31,13 @@ export default async function handler(req, res) {
         factSheet(id: $id) {
           ... on Project {
             id
+            name
+            useAutocompCalc
             projectStatus {
               edges { node { progress } }
             }
             relProjectToApplication {
-              edges { node { activeUntil } }
+              edges { node { appComplete } }
             }
             relToParent {
               edges {
@@ -52,6 +54,11 @@ export default async function handler(req, res) {
 
     if (!project) {
       return res.status(200).send("Not a Project");
+    }
+
+    // ✅ Skip if auto calculation is disabled
+    if (project.useAutocompCalc === "No") {
+      return res.status(200).send("Auto calc disabled");
     }
 
     const { total, inactive, percentage } =

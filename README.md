@@ -136,6 +136,75 @@ npm start
 
 ---
 
+## 🚀 Endpoints
+
+This service exposes two webhook endpoints for LeanIX project synchronization.
+
+### 📌 1. Child Project Webhook
+
+#### Endpoint
+
+```shell
+POST /webhook/project-child
+```
+
+#### Description
+
+This endpoint is triggered by LeanIX when a child project changes.
+It calculates application completion progress and updates the project accordingly.
+
+#### Handler
+
+```javascript
+app.post("/webhook/project-child", childHandler);Show more lines
+```
+
+#### Example Request
+
+```shell
+curl -X POST http://localhost:3000/webhook/project-child \  -H "Content-Type: application/json" \  -d '{"factSheet":{"id":"988a9cc2-e3eb-49c5-93f3-7615453374c9"}}'
+```
+
+### 📌 2. Parent Project Aggregation
+
+#### Endpoint
+
+```shell
+POST /webhook/project-parent
+```
+
+#### Description
+
+This endpoint aggregates progress from child projects and updates the parent project.
+It is primarily used internally by the child handler, but remains externally accessible if needed.
+
+#### Handler
+
+```JavaScript
+app.post("/webhook/project-parent", parentHandler);
+```
+
+#### Example Request
+
+```Shell
+curl -X POST http://localhost:3000/webhook/project-parent \  -H "Content-Type: application/json" \  -d '{"factSheet":{"id":"PARENT_FACT_SHEET_ID"}}'
+```
+
+### ✅ Notes
+
+- All requests must include:
+
+```JSON
+{  "factSheet": {    "id": "<LeanIX Fact Sheet ID>"  }}
+```
+
+- Responses return 200 OK when:
+  - Processing succeeds
+  - Request is skipped (throttled, no changes, disabled, etc.)
+- These endpoints are designed for webhook-driven automation and may safely be called repeatedly.
+
+---
+
 ## ✅ Summary
 
 This is a:
@@ -145,5 +214,3 @@ This is a:
 ---
 
 ## 📄 License
-
-MIT

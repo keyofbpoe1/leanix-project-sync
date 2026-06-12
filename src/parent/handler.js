@@ -31,6 +31,7 @@ export default async function handler(req, res) {
           ... on Project {
             id
             name
+            useAutocompCalc
             projectStatus {
               edges {
                 node {
@@ -75,6 +76,11 @@ export default async function handler(req, res) {
 
     if (!project) {
       return { success: false, error: "Not a Project" };
+    }
+
+    // ✅ Skip if auto calculation is disabled
+    if (project.useAutocompCalc === "No") {
+      return { success: false, error: "auto calc disabled" };
     }
 
     // ✅ Calculate new values
