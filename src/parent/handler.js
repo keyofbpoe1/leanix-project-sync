@@ -1,30 +1,40 @@
+// Import shared utilities for authentication, GraphQL execution, and safety guards
 import { getAccessToken } from "../shared/auth.js";
 import { runGraphQL } from "../shared/graphql.js";
 import { isThrottled } from "../shared/debounce.js";
 import { isLoopRequest } from "../shared/guards.js";
+
+// Import calculation logic for aggregating child progress
 import { calculateOverallProgress } from "./calculations.js";
 
+// Main handler for updating parent project progress
 export default async function handler(req, res) {
   try {
-    // ✅ Loop prevention (allow internal calls)
+    // ✅ Loop prevention:
+    // - Skip if this is an external webhook loop
+    // - Allow internal calls (child → parent propagation)
     if (!req.internalCall && isLoopRequest(req)) {
       return { success: false, reason: "loop prevented" };
     }
 
+    // Extract project (Fact Sheet) ID from request body
     const id = req.body?.factSheet?.id;
 
+    // Validate required input
     if (!id) {
       return { success: false, error: "Missing ID" };
     }
 
-    // ✅ Debounce
+    // ✅ Debounce repeated updates for the same project
     if (isThrottled(id)) {
       return { success: false, reason: "throttled" };
     }
 
+    // Retrieve access token for authenticated API calls
     const token = await getAccessToken();
 
-    // ✅ Fetch data
+    // ✅ GraphQL query:
+    // Fetch parent project + all child projects with their progress data
     const query = `
       query ($id: ID!) {
         factSheet(id: $id) {
@@ -65,58 +75,70 @@ export default async function handler(req, res) {
       }
     `;
 
+    // Execute query and extract project data
     const { factSheet: project } =
       await runGraphQL(query, { id }, token);
 
-    // ✅ FULL GRAPHQL LOGGING
+    // ✅ Log full response for debugging / inspection
     console.log(
       "📦 Full GraphQL response:",
       JSON.stringify(project, null, 2)
     );
 
+    // Exit early if not a valid Project
     if (!project) {
       return { success: false, error: "Not a Project" };
     }
 
-    // ✅ Skip if auto calculation is disabled
+    // ✅ Skip if automatic calculation is disabled for this project
     if (project.useAutocompCalc === "No") {
       return { success: false, error: "auto calc disabled" };
     }
 
-    // ✅ Calculate new values
+    // ✅ Compute:
+    // - total number of children
+    // - average progress across children
+    // - list of children (for detailed reporting)
     const { total, avg, children } =
       calculateOverallProgress(project);
 
-    // ✅ Build child breakdown FIRST (needed for comparison)
+    // ✅ Build a human-readable breakdown of each child project
+    // This will be included in the description field
     const childDetails = children
       .map(child => {
+        // Extract first projectStatus node safely
         const node =
           child?.projectStatus?.edges?.[0]?.node;
 
+        // Default progress to 0 if missing
         const progress = node?.progress ?? 0;
 
+        // Provide fallback description if missing
         const description =
           node?.description ??
           "No status description available.";
 
+        // Format each child entry
         return `- ${child.name}: ${progress}% — ${description}`;
       })
       .join("\n");
 
+    // ✅ Construct new description for the parent project
+    // Includes summary + detailed breakdown
     const newDescription = `${total} child projects with an average completion of ${avg}%.
 This value is calculated as the mean of all child project progress values, with missing progress treated as 0%.
 
 Sub-project breakdown:
 ${childDetails}`;
 
-    // ✅ Extract CURRENT state
+    // ✅ Extract CURRENT stored progress + description
     const currentNode =
       project?.projectStatus?.edges?.[0]?.node || {};
 
     const currentProgress = currentNode?.progress ?? 0;
     const currentDescription = currentNode?.description ?? "";
 
-    // ✅ COMPARISON LOG
+    // ✅ Log comparison to help debug change detection
     console.log("📊 Comparison:", {
       currentProgress,
       newProgress: avg,
@@ -124,13 +146,14 @@ ${childDetails}`;
       sameDescription: currentDescription === newDescription
     });
 
-    // ✅ FULL CHANGE DETECTION (progress + description)
+    // ✅ Determine if anything actually changed
     const isSameProgress =
       Number(currentProgress) === Number(avg);
 
     const isSameDescription =
       currentDescription === newDescription;
 
+    // Skip update if BOTH progress and description are unchanged
     if (isSameProgress && isSameDescription) {
       console.log(
         `⏭ No change (full match) for parent ${id}`
@@ -139,7 +162,7 @@ ${childDetails}`;
       return { success: true, skipped: "no change" };
     }
 
-    // ✅ Build payload
+    // ✅ Build updated projectStatus payload
     const today = new Date().toISOString().split("T")[0];
 
     const value = JSON.stringify({
@@ -148,7 +171,7 @@ ${childDetails}`;
       progress: avg
     });
 
-    // ✅ Update LeanIX
+    // ✅ GraphQL mutation to persist updated values
     const mutation = `
       mutation ($id: ID!, $patches: [Patch]!) {
         updateFactSheet(id: $id, patches: $patches) {
@@ -157,6 +180,7 @@ ${childDetails}`;
       }
     `;
 
+    // Execute mutation to update parent project
     await runGraphQL(
       mutation,
       {
@@ -172,10 +196,12 @@ ${childDetails}`;
       token
     );
 
+    // Log successful update with before/after values
     console.log(
       `✅ Parent updated: ${id} (${currentProgress}% → ${avg}%)`
     );
 
+    // Return success response
     return {
       success: true,
       projectId: id,
@@ -184,6 +210,7 @@ ${childDetails}`;
     };
 
   } catch (err) {
+    // ✅ Catch and log unexpected errors
     console.error("❌ Parent handler error:", err.message);
 
     return {
